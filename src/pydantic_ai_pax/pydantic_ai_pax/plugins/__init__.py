@@ -84,8 +84,10 @@ __all__ = (
     'ComposerAnswerer',
     'Conversation',
     'ConversationChanged',
+    'ConversationChangeReason',
     'ConversationDeleted',
     'ConversationDeletedReason',
+    'ConversationForkKind',
     'DepsT',
     'Dialogs',
     'FieldRow',
@@ -170,6 +172,8 @@ _SAVED_SETTINGS = TypeAdapter(dict[str, JsonValue])
 
 SessionEndReason = Literal['exit', 'eof', 'error']
 TurnOutcome = Literal['completed', 'failed', 'cancelled']
+ConversationChangeReason = Literal['title', 'new', 'resume', 'fork']
+ConversationForkKind = Literal['full', 'truncated']
 ConversationDeletedReason = Literal['deleted', 'reused']
 
 
@@ -796,9 +800,9 @@ class SessionStart:
 
 @dataclass(kw_only=True)
 class ConversationChanged:
-    """The shell switched to another conversation, or the current one got a new title.
+    """The shell changed conversation state, or the current conversation got a new title.
 
-    Fires after `/new`, `/clear`, and `/resume`, when the first prompt titles a new conversation,
+    Fires after `/new`, `/clear`, `/resume`, and foreground `/fork`, when the first prompt titles a new conversation,
     and when background naming, a rename in `/resume`, or `host.sessions.rename` retitles the current one. A startup
     `--resume SESSION-ID`, `--session-id`, or `--fork-session` is already in place when
     `on_session_start` runs, so it fires nothing.
@@ -807,6 +811,14 @@ class ConversationChanged:
     conversation_id: str
     title: str | None
     """`None` until the conversation's first prompt is saved."""
+    reason: ConversationChangeReason = 'resume'
+    """The operation that caused the event. The shell always supplies it explicitly.
+
+    The default keeps events constructed by older integrations valid; those integrations should supply the operation
+    when dispatching synthetic events.
+    """
+    fork_kind: ConversationForkKind | None = None
+    """Whether a fork retained the full history or a proper prefix; `None` for every other operation."""
 
 
 @dataclass(frozen=True, kw_only=True)

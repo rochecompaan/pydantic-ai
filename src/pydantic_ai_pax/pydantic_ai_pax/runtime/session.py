@@ -65,7 +65,13 @@ from pydantic_ai_harness.step_persistence.conversations import (
 )
 from pydantic_ai_harness.sub_agents import DelegationReports, DelegationTasks
 from pydantic_ai_pax.models.context_window import ContextWindowModel
-from pydantic_ai_pax.plugins import ConversationChanged, ConversationDeleted, ConversationDeletedReason
+from pydantic_ai_pax.plugins import (
+    ConversationChanged,
+    ConversationChangeReason,
+    ConversationDeleted,
+    ConversationDeletedReason,
+    ConversationForkKind,
+)
 from pydantic_ai_pax.runtime.auxiliary_usage import (
     AuxiliaryUsage,
     AuxiliaryUsageStore,
@@ -876,14 +882,18 @@ class Session(Generic[DepsT, OutputT]):
         """The saved title; `None` until the first prompt is saved."""
         return self.summary.title if self.summary.revision else None
 
-    async def _publish(self) -> None:
-        """Tell `on_change` about a new conversation ID or title, once per change."""
+    async def _publish(
+        self, *, reason: ConversationChangeReason, fork_kind: ConversationForkKind | None = None
+    ) -> None:
+        """Tell `on_change` the operation, suppressing only repeated title publication."""
         identity = (self.conversation_id, self.title)
-        if identity == self._published:
+        if reason == 'title' and identity == self._published:
             return
         self._published = identity
         if self.on_change is not None:
-            await self.on_change(ConversationChanged(conversation_id=identity[0], title=identity[1]))
+            await self.on_change(
+                ConversationChanged(conversation_id=identity[0], title=identity[1], reason=reason, fork_kind=fork_kind)
+            )
 
     async def deleted(self, conversation_id: str, *, reason: ConversationDeletedReason = 'deleted') -> None:
         """Tell `on_delete` that `conversation_id` was deleted or claimed fresh, so plugins can drop its state."""
@@ -918,7 +928,7 @@ class Session(Generic[DepsT, OutputT]):
             self._running = False
         if conversation_id is not None and notify:
             await self.deleted(conversation_id, reason='reused')
-        await self._publish()
+        await self._publish(reason='new')
 
     async def fork(
         self,
@@ -981,7 +991,7 @@ class Session(Generic[DepsT, OutputT]):
             self._running = False
         if conversation_id is not None and notify:
             await self.deleted(conversation_id, reason='reused')
-        await self._publish()
+        await self._publish(reason='fork', fork_kind='truncated' if truncated else 'full')
         if truncated and self.on_resumed is not None:
             await self.on_resumed()
         return self.summary
@@ -1004,7 +1014,7 @@ class Session(Generic[DepsT, OutputT]):
         """Adopt a title already saved for `conversation_id`, if that is this conversation."""
         if conversation_id == self.summary.id:
             self.summary = replace(self.summary, title=title)
-            await self._publish()
+            await self._publish(reason='title')
 
     def replace_messages(self, messages: Sequence[ModelMessage]) -> None:
         """Swap the retained history, as `/compact` does after summarising it."""
@@ -1063,7 +1073,7 @@ class Session(Generic[DepsT, OutputT]):
             )
         # Restoring parsed the whole saved history, and the one it replaced is freed.
         release_freed_memory_soon()
-        await self._publish()
+        await self._publish(reason='resume')
         if record and self.on_resumed is not None:
             await self.on_resumed()
         return notice
@@ -1472,7 +1482,7 @@ class Session(Generic[DepsT, OutputT]):
                     try:
                         # The first save titles a new conversation. Inside the handlers below, so a
                         # failed or cancelled observer still finalizes the `running` head saved above.
-                        await self._publish()
+                        await self._publish(reason='title')
                         models = await self._models()
                         run_model, capabilities, workspace = self._bind_prompt(text, previous, models)
                         result = await self.agent.run(
