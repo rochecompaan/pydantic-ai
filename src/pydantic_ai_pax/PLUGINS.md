@@ -2918,7 +2918,7 @@ Eleven `async` methods fire outside the agent run, in the shell:
 | `on_session_end` | Pax is quitting, or the plugin is unloading; for a session-scoped plugin, also when its session closes (idle for an hour, or `host.live.close`, with `reason='exit'`) or moves to another folder under `pax --web` ([Several live sessions](#several-live-sessions)) | `reason`: `exit`, `eof`, or `error` | no |
 | `on_turn_start` | you pressed Enter on a prompt, a plugin sent one with `send_input`, or a background task woke the session | `text`, `automated` | yes: edit `event.text`, or `event.cancel()` |
 | `on_turn_end` | the turn finished, failed, or was interrupted | `text`, `outcome`, `result`, `error` | no |
-| `on_conversation_changed` | the shell switched conversations, or the current one got a new title | `conversation_id`, `title` | no |
+| `on_conversation_changed` | the shell changed conversation state, or the current one got a new title | `conversation_id`, `title`, `reason`, `fork_kind` | no |
 | `on_conversation_deleted` | a saved conversation was deleted, or a new conversation claimed an explicit unused ID | `conversation_id`, `reason`: `deleted` or `reused` | no |
 | `on_command_end` | a `/command` finished | `text`, `output`, `error` | no |
 | `on_plugin_load_failed` | startup loading finished, once per reported plugin failure | `plugin`, `error` | no |
@@ -2934,13 +2934,16 @@ inside an available plugin is reported. A handler failure is printed without sto
 startup or preventing other handlers from running.
 
 `on_conversation_changed` receives a `ConversationChanged` event after `/new`, `/clear`,
-and `/resume`, when the first prompt of a new conversation gives it a title, and when
+`/resume`, and foreground `/fork`, when the first prompt of a new conversation gives it a title, and when
 background naming, a rename in the `/resume` browser, or `host.sessions.rename` retitles the current
-conversation.
+conversation. `reason` is `title`, `new`, `resume`, or `fork`. For a fork, `fork_kind` is `full` when it
+kept the complete history or `truncated` when it kept a proper prefix; it is `None` for every other reason.
+Explicit new, resume, and fork operations fire even when the conversation ID and title stay unchanged.
+Only repeated title publication for an unchanged ID and title is suppressed.
 `title` is `None` until the first prompt is saved. A startup `--resume SESSION-ID`, a `--continue`
 that finds a session, `--session-id`, or `--fork-session` is applied before plugins load, so `on_session_start` already sees that
 conversation in `host.conversation`, and `SessionStart.conversation_chosen` says so; a session
-picked from the `--resume` browser arrives as this event. The event fires once per change,
+picked from the `--resume` browser arrives as this event. The event fires once per explicit operation or title change,
 never for a background `/fork`, and a name from background naming waits until no turn or
 command is running.
 
@@ -3949,8 +3952,8 @@ is what the next prompt actually runs on. A capability that selects a model, suc
 Logfire's `AgentControl`, can replace Pax's default per request; `resolved_model()` and the
 status row still name the selected one, and `/compact` and session naming (without a
 `sessions.naming_model`) run on it. `conversation_id` is the ID `--resume` restores it by, and
-`title` its saved title (`None` until the first prompt is saved); `on_conversation_changed` says
-when either changes. `await resume(conversation_id)` switches to a saved conversation and
+`title` its saved title (`None` until the first prompt is saved); `on_conversation_changed` reports
+title changes and explicit lifecycle operations. `await resume(conversation_id)` switches to a saved conversation and
 shows its history, as `/resume ID` does, returning the notice to show: it only restores
 history, never runs the model or replays a tool. Call it between turns, for example from
 `on_session_start`; it raises `RuntimeError` during a run, `LookupError` for an unknown ID,
@@ -3961,9 +3964,10 @@ directory in this one instead, as confirming it in the `/resume` browser does: t
 in this directory, and the saved conversation keeps its original one. A conversation
 still running in another process is not taken over: the newest unarchived copy Pax made to
 continue it that no other process runs is resumed, else a new copy, and the notice says which.
-When the conversation or its title changed, every loaded plugin, the caller included, then
-receives `on_conversation_changed`; when the ID changed, the status row starts afresh.
-Resuming the conversation already held only shows its history again. An in-memory
+After every explicit resume, every loaded plugin, the caller included, receives
+`on_conversation_changed` with `reason='resume'`, even when the ID and title stayed unchanged.
+When the ID changed, the status row starts afresh. Resuming the conversation already held shows its history again
+and publishes that explicit resume event. An in-memory
 `Transcript` has nothing saved, so its `resume` raises `LookupError`.
 `!command` executions, on this machine or in the conversation's `/sandbox` sandbox, append a user
 message with the command, stdout, stderr, and completion status. A command that gets the terminal (a full-screen program such as `!vim`, or
