@@ -143,6 +143,11 @@ packages = ["pydantic_ai_pax"]
 "docs/reference.md" = "pydantic_ai_pax/_docs/reference.md"
 "docs/declarative-plugins.md" = "pydantic_ai_pax/_docs/declarative-plugins.md"
 
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
+default = true
+
 [tool.hatch.build.targets.sdist]
 include = [
     "/pydantic_ai_pax",
@@ -154,6 +159,7 @@ include = [
     "/docs/declarative-plugins.md",
 ]
 
+# Use released dependencies for downstream Git consumers instead of this development workspace.
 [tool.uv.sources]
-pydantic-ai-harness = { workspace = true }
-pydantic-ai-slim = { workspace = true }
+pydantic-ai-harness = { index = "pypi" }
+pydantic-ai-slim = { index = "pypi" }
